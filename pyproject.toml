@@ -1,0 +1,55 @@
+[build-system]
+requires = ["hatchling>=1.21"]
+build-backend = "hatchling.build"
+
+[project]
+name = "humanless"
+dynamic = ["version"]
+description = "Verification inbox for E2E tests and AI agents testing apps you own: disposable email inboxes, TOTP codes and parsed OTPs/magic links over a push-based wait."
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Ninety Nine Oranges", email = "hello@usehumanless.com" }]
+keywords = ["verification", "otp", "2fa", "totp", "magic-link", "email-testing", "e2e", "playwright", "pytest", "qa", "mcp", "ai-agent", "humanless"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Framework :: Pytest",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Testing",
+  "Typing :: Typed",
+]
+dependencies = ["httpx>=0.24,<1"]
+
+[project.optional-dependencies]
+pytest = ["pytest>=7"]
+
+[project.entry-points.pytest11]
+humanless = "humanless.pytest_plugin"
+
+[project.urls]
+Homepage = "https://usehumanless.com"
+Documentation = "https://usehumanless.com/docs"
+Source = "https://github.com/usehumanless/humanless-python"
+Issues = "https://github.com/usehumanless/humanless-python/issues"
+
+[tool.hatch.version]
+path = "src/humanless/_version.py"
+
+[tool.hatch.build.targets.sdist]
+include = ["src/humanless", "tests", "README.md", "LICENSE", "pyproject.toml"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/humanless"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p pytester"
