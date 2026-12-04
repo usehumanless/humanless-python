@@ -36,6 +36,12 @@ class HumanlessError(Exception):
         up credits or subscribes (``details["billing_url"]``)."""
         return self.code == "credits_exhausted"
 
+    @property
+    def is_forbidden(self) -> bool:
+        """True for ``forbidden`` (403): this API key lacks a permission (``details["required_permission"]``)
+        or the route needs an account-wide key (``details["required_scope"]``). Don't retry with the same key."""
+        return self.code == "forbidden"
+
     def __repr__(self) -> str:
         return f"{type(self).__name__}(status={self.status!r}, code={self.code!r}, message={self.message!r})"
 

@@ -13,10 +13,31 @@ Use Humanless only for apps you own or are authorized to test.
 
 from ._client import AsyncHumanless, Humanless, now_ms, with_identity
 from ._errors import HumanlessError, HumanlessTimeoutError
-from ._types import DeletedIdentity, Identity, IdentityChannel, Message, TotpCode, WaitChannel
+from ._types import (
+    ApiKey,
+    AuditEvent,
+    AuditPage,
+    CreatedApiKey,
+    DeletedIdentity,
+    Identity,
+    IdentityChannel,
+    IdentityPage,
+    KeyPermission,
+    KeyScope,
+    Message,
+    TotpCode,
+    WaitChannel,
+)
 from ._version import __version__
 
 __all__ = [
+    "ApiKey",
+    "AuditEvent",
+    "AuditPage",
+    "CreatedApiKey",
+    "IdentityPage",
+    "KeyPermission",
+    "KeyScope",
     "AsyncHumanless",
     "DeletedIdentity",
     "Humanless",

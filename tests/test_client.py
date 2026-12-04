@@ -72,7 +72,7 @@ def test_missing_api_key_raises(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_public_exports() -> None:
-    assert humanless.__version__ == "0.1.0"
+    assert humanless.__version__ == "0.1.1"
     for name in humanless.__all__:
         assert hasattr(humanless, name)
 

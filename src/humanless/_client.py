@@ -14,6 +14,7 @@ from typing import (
     ContextManager,
     Dict,
     Iterator,
+    List,
     Optional,
     Sequence,
     Tuple,
@@ -25,7 +26,21 @@ from urllib.parse import quote, urlencode
 import httpx
 
 from ._errors import HumanlessError, HumanlessTimeoutError, _js_num
-from ._types import DeletedIdentity, Identity, IdentityChannel, Message, TotpCode, WaitChannel
+from ._types import (
+    ApiKey,
+    AuditPage,
+    AuditSource,
+    CreatedApiKey,
+    DeletedIdentity,
+    Identity,
+    IdentityChannel,
+    IdentityPage,
+    KeyPermission,
+    KeyScope,
+    Message,
+    TotpCode,
+    WaitChannel,
+)
 from ._version import __version__
 
 DEFAULT_BASE_URL = "https://api.usehumanless.com"
@@ -122,6 +137,70 @@ def _identity_body(
     if ttl_seconds is not None:
         body["ttl_seconds"] = ttl_seconds
     return body
+
+
+def _qs(params: Dict[str, Any]) -> str:
+    q = urlencode({k: v for k, v in params.items() if v is not None})
+    return f"?{q}" if q else ""
+
+
+def _iso(v: Union[str, datetime, None]) -> Optional[str]:
+    if isinstance(v, datetime):
+        return (v if v.tzinfo else v.replace(tzinfo=timezone.utc)).isoformat()
+    return v
+
+
+def _list_path(status: Optional[str], limit: Optional[int], cursor: Optional[str]) -> str:
+    return "/v1/identities" + _qs({"status": status, "limit": limit, "cursor": cursor})
+
+
+def _key_body(
+    name: Optional[str],
+    agent_name: Optional[str],
+    scope: Optional[KeyScope],
+    identity_ids: Optional[Sequence[str]],
+    permissions: Optional[Sequence[KeyPermission]],
+    expires_at: Union[str, datetime, None],
+) -> Dict[str, Any]:
+    body: Dict[str, Any] = {}
+    if name is not None:
+        body["name"] = name
+    if agent_name is not None:
+        body["agent_name"] = agent_name
+    if scope is not None:
+        body["scope"] = scope
+    if identity_ids is not None:
+        body["identity_ids"] = list(identity_ids)
+    if permissions is not None:
+        body["permissions"] = list(permissions)
+    if expires_at is not None:
+        body["expires_at"] = _iso(expires_at)
+    return body
+
+
+def _audit_path(
+    identity_id: Optional[str],
+    action: Union[str, Sequence[str], None],
+    actor_id: Optional[str],
+    source: Optional[AuditSource],
+    since: Union[str, datetime, None],
+    until: Union[str, datetime, None],
+    limit: Optional[int],
+    cursor: Optional[str],
+) -> str:
+    act = action if (action is None or isinstance(action, str)) else ",".join(action)
+    return "/v1/audit" + _qs(
+        {
+            "identity_id": identity_id,
+            "action": act,
+            "actor_id": actor_id,
+            "source": source,
+            "since": _iso(since),
+            "until": _iso(until),
+            "limit": limit,
+            "cursor": cursor,
+        }
+    )
 
 
 def _since_ms(since: Optional[Since]) -> Optional[float]:
@@ -260,6 +339,57 @@ class Humanless:
         """``DELETE /v1/identities/:id``. Idempotent."""
         return cast(DeletedIdentity, self._request("DELETE", f"/v1/identities/{_seg(identity_id)}"))
 
+    def list_identities(
+        self, *, status: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None
+    ) -> IdentityPage:
+        """``GET /v1/identities``: identities this key can use, newest first (a scoped agent key sees only its own).
+
+        :param status: ``"active"`` (default) or ``"all"`` (also deleted/expired).
+        :param cursor: ``next_cursor`` from the previous page.
+        """
+        return cast(IdentityPage, self._request("GET", _list_path(status, limit, cursor)))
+
+    def list_keys(self) -> List[ApiKey]:
+        """``GET /v1/keys``: the account's API keys (needs a full account key)."""
+        return cast(List[ApiKey], self._request("GET", "/v1/keys")["keys"])
+
+    def create_key(
+        self,
+        *,
+        name: Optional[str] = None,
+        agent_name: Optional[str] = None,
+        scope: Optional[KeyScope] = None,
+        identity_ids: Optional[Sequence[str]] = None,
+        permissions: Optional[Sequence[KeyPermission]] = None,
+        expires_at: Union[str, datetime, None] = None,
+    ) -> CreatedApiKey:
+        """``POST /v1/keys``: a (scoped) key for an agent. Needs a full account key. ``key`` is shown once.
+
+        Identity-scoped keys (``scope="identities"``) hold at most ``read`` + ``totp``.
+        """
+        body = _key_body(name, agent_name, scope, identity_ids, permissions, expires_at)
+        return cast(CreatedApiKey, self._request("POST", "/v1/keys", body))
+
+    def revoke_key(self, key_id: str) -> None:
+        """``DELETE /v1/keys/:id``: revoke a key immediately (needs a full account key)."""
+        self._request("DELETE", f"/v1/keys/{_seg(key_id)}")
+
+    def audit(
+        self,
+        *,
+        identity_id: Optional[str] = None,
+        action: Union[str, Sequence[str], None] = None,
+        actor_id: Optional[str] = None,
+        source: Optional[AuditSource] = None,
+        since: Union[str, datetime, None] = None,
+        until: Union[str, datetime, None] = None,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+    ) -> AuditPage:
+        """``GET /v1/audit``: the account's audit log, newest first (needs an account-wide key with ``read``)."""
+        path = _audit_path(identity_id, action, actor_id, source, since, until, limit, cursor)
+        return cast(AuditPage, self._request("GET", path))
+
     def wait_for_message(
         self,
         identity_id: str,
@@ -396,6 +526,48 @@ class AsyncHumanless:
 
     async def delete_identity(self, identity_id: str) -> DeletedIdentity:
         return cast(DeletedIdentity, await self._request("DELETE", f"/v1/identities/{_seg(identity_id)}"))
+
+    async def list_identities(
+        self, *, status: Optional[str] = None, limit: Optional[int] = None, cursor: Optional[str] = None
+    ) -> IdentityPage:
+        """See :meth:`Humanless.list_identities`."""
+        return cast(IdentityPage, await self._request("GET", _list_path(status, limit, cursor)))
+
+    async def list_keys(self) -> List[ApiKey]:
+        return cast(List[ApiKey], (await self._request("GET", "/v1/keys"))["keys"])
+
+    async def create_key(
+        self,
+        *,
+        name: Optional[str] = None,
+        agent_name: Optional[str] = None,
+        scope: Optional[KeyScope] = None,
+        identity_ids: Optional[Sequence[str]] = None,
+        permissions: Optional[Sequence[KeyPermission]] = None,
+        expires_at: Union[str, datetime, None] = None,
+    ) -> CreatedApiKey:
+        """See :meth:`Humanless.create_key`."""
+        body = _key_body(name, agent_name, scope, identity_ids, permissions, expires_at)
+        return cast(CreatedApiKey, await self._request("POST", "/v1/keys", body))
+
+    async def revoke_key(self, key_id: str) -> None:
+        await self._request("DELETE", f"/v1/keys/{_seg(key_id)}")
+
+    async def audit(
+        self,
+        *,
+        identity_id: Optional[str] = None,
+        action: Union[str, Sequence[str], None] = None,
+        actor_id: Optional[str] = None,
+        source: Optional[AuditSource] = None,
+        since: Union[str, datetime, None] = None,
+        until: Union[str, datetime, None] = None,
+        limit: Optional[int] = None,
+        cursor: Optional[str] = None,
+    ) -> AuditPage:
+        """See :meth:`Humanless.audit`."""
+        path = _audit_path(identity_id, action, actor_id, source, since, until, limit, cursor)
+        return cast(AuditPage, await self._request("GET", path))
 
     async def wait_for_message(
         self,
