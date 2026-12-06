@@ -11,7 +11,7 @@
 Use Humanless only for apps you own or are authorized to test.
 """
 
-from ._client import AsyncHumanless, Humanless, now_ms, with_identity
+from ._client import AsyncHumanless, AsyncIdentityHandle, AsyncIdentityPasskeys, Humanless, IdentityHandle, IdentityPasskeys, now_ms, with_identity
 from ._errors import HumanlessError, HumanlessTimeoutError
 from ._types import (
     ApiKey,
@@ -19,12 +19,20 @@ from ._types import (
     AuditPage,
     CreatedApiKey,
     DeletedIdentity,
+    DeletedPasskey,
     Identity,
     IdentityChannel,
     IdentityPage,
     KeyPermission,
     KeyScope,
     Message,
+    SavedLogin,
+    SavedLoginWithPassword,
+    SavedSession,
+    SavedSessionWithState,
+    Passkey,
+    PasskeyAssertion,
+    RegisteredPasskey,
     TotpCode,
     WaitChannel,
 )
@@ -39,6 +47,18 @@ __all__ = [
     "KeyPermission",
     "KeyScope",
     "AsyncHumanless",
+    "AsyncIdentityHandle",
+    "IdentityHandle",
+    "SavedLogin",
+    "SavedLoginWithPassword",
+    "SavedSession",
+    "SavedSessionWithState",
+    "AsyncIdentityPasskeys",
+    "DeletedPasskey",
+    "IdentityPasskeys",
+    "Passkey",
+    "PasskeyAssertion",
+    "RegisteredPasskey",
     "DeletedIdentity",
     "Humanless",
     "HumanlessError",

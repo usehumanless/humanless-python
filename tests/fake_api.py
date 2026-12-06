@@ -41,6 +41,10 @@ class FakeApi:
         self.wait_408s = 0
         self.fail_delete = False
         self._n = 0
+        #: Saved logins / sessions by (identity_id, origin); ``secrets = False`` simulates a key without "secrets".
+        self.logins: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self.sessions: Dict[Tuple[str, str], Dict[str, Any]] = {}
+        self.secrets = True
 
     # ---- transport
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -118,6 +122,8 @@ class FakeApi:
             return httpx.Response(200, json=idn)
         if idn["status"] != "active":
             return self._err(410, "identity_ended", "Identity has been deleted")
+        if len(segs) >= 4 and segs[3] in ("logins", "sessions"):
+            return self._vault(method, iid, idn, segs[3], segs[4] if len(segs) > 4 else None, len(segs) > 5, call["body"])
         if segs[3:] == ["totp"] and method == "GET":
             if "totp" not in idn["channels"]:
                 return self._err(409, "channel_not_enabled", "This identity was not created with the totp channel")
@@ -135,6 +141,56 @@ class FakeApi:
             return self._err(408, "timeout", "No matching message arrived before the timeout")
         return self._err(404, "route_not_found", "No such API route")
 
+
+    def _vault(self, method: str, iid: str, idn: Dict[str, Any], kind: str, origin: Optional[str], gen: bool, body: Any) -> httpx.Response:
+        base = {"identity_id": iid, "origin": origin, "identity_expires_at": idn["expires_at"]}
+        if kind == "logins":
+            def view(o: str, l: Dict[str, Any]) -> Dict[str, Any]:
+                return {**base, "origin": o, "username": l["username"], "notes": l["notes"], "has_password": l["password"] is not None, "password_generated": l["generated"]}
+
+            if origin is None:
+                return httpx.Response(200, json={"logins": [view(o, l) for (i, o), l in self.logins.items() if i == iid]})
+            k = (iid, origin)
+            if gen and method == "POST":
+                l = {"username": (body or {}).get("username"), "notes": None, "password": "fake-generated-passw0rd!", "generated": True}
+                self.logins[k] = l
+                return httpx.Response(201, json={**view(origin, l), "password": l["password"]})
+            if method == "PUT":
+                prev = self.logins.get(k, {"username": None, "notes": None, "password": None, "generated": False})
+                l = {**prev, **{f: body[f] for f in ("username", "notes", "password") if f in body}}
+                if "password" in body:
+                    l["generated"] = False
+                self.logins[k] = l
+                return httpx.Response(200, json=view(origin, l))
+            if method == "DELETE":
+                return httpx.Response(200, json={"identity_id": iid, "origin": origin, "deleted": self.logins.pop(k, None) is not None})
+            if not self.secrets:
+                return httpx.Response(403, json={"error": {"code": "forbidden", "message": "missing secrets", "details": {"required_permission": "secrets"}}})
+            if k not in self.logins:
+                return self._err(404, "login_not_found", "No saved login")
+            return httpx.Response(200, json={**view(origin, self.logins[k]), "password": self.logins[k]["password"]})
+
+        def sview(o: str, s: Dict[str, Any]) -> Dict[str, Any]:
+            st = s["state"]
+            return {**base, "origin": o, "size_bytes": len(json.dumps(st)), "cookie_count": len(st["cookies"]), "origin_count": len(st["origins"]),
+                    "saved_at": idn["created_at"], "expires_at": s["expires_at"], "available_until": s["expires_at"] or idn["expires_at"], "last_read_at": None}
+
+        if origin is None:
+            return httpx.Response(200, json={"sessions": [sview(o, x) for (i, o), x in self.sessions.items() if i == iid]})
+        k = (iid, origin)
+        if method == "PUT":
+            self.sessions[k] = {"state": body["storage_state"], "expires_at": body.get("expires_at")}
+            return httpx.Response(200, json=sview(origin, self.sessions[k]))
+        if method == "DELETE":
+            return httpx.Response(200, json={"identity_id": iid, "origin": origin, "deleted": self.sessions.pop(k, None) is not None})
+        if not self.secrets:
+            return httpx.Response(403, json={"error": {"code": "forbidden", "message": "missing secrets", "details": {"required_permission": "secrets"}}})
+        if k not in self.sessions:
+            return self._err(404, "session_not_found", "No saved session")
+        if self.sessions[k]["expires_at"] == "expired":
+            del self.sessions[k]
+            return self._err(410, "session_expired", "Session expired")
+        return httpx.Response(200, json={**sview(origin, self.sessions[k]), "storage_state": self.sessions[k]["state"]})
 
 def _ms(s: str) -> int:
     dt = datetime.strptime(s, "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=timezone.utc)

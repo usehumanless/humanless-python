@@ -41,7 +41,8 @@ class DeletedIdentity(TypedDict):
     status: Literal["deleted"]
 
 
-KeyPermission = Literal["create", "read", "delete", "totp"]
+#: "secrets" = read saved passwords and browser sessions back (default keys hold it; agent keys only when granted).
+KeyPermission = Literal["create", "read", "delete", "totp", "secrets"]
 KeyScope = Literal["account", "identities"]
 AuditSource = Literal["rest", "mcp", "dashboard", "system", "admin"]
 
@@ -93,3 +94,110 @@ class AuditEvent(TypedDict):
 class AuditPage(TypedDict):
     events: List[AuditEvent]
     next_cursor: Optional[str]
+
+
+class SavedLogin(TypedDict):
+    """A saved login (``list_logins`` / ``save_login``). The password only comes from ``get_login`` / ``generate_password``."""
+
+    identity_id: str
+    #: Canonical site origin, e.g. ``"https://app.example.com"``.
+    origin: str
+    username: Optional[str]
+    notes: Optional[str]
+    has_password: bool
+    password_generated: bool
+    created_at: str
+    updated_at: str
+    last_read_at: Optional[str]
+    #: Saved logins end with their identity.
+    identity_expires_at: str
+
+
+class SavedLoginWithPassword(SavedLogin):
+    password: Optional[str]
+
+
+class SavedSession(TypedDict):
+    """A saved browser session (metadata). The storage state only comes from ``get_session`` / ``load_session``."""
+
+    identity_id: str
+    origin: str
+    size_bytes: int
+    cookie_count: int
+    origin_count: int
+    saved_at: str
+    #: The expiry given when it was saved (None = none of its own).
+    expires_at: Optional[str]
+    #: When it stops being served: the earlier of expires_at and the identity's end.
+    available_until: str
+    last_read_at: Optional[str]
+    identity_expires_at: str
+
+
+class SavedSessionWithState(SavedSession):
+    #: Playwright storage state: ``{"cookies": [...], "origins": [...]}``.
+    storage_state: Dict[str, Any]
+
+
+class DeletedSaved(TypedDict):
+    identity_id: str
+    origin: str
+    deleted: bool
+class Passkey(TypedDict):
+    """A passkey held by an identity. Humanless is the authenticator: the private key never leaves the server."""
+
+    passkey_id: str
+    identity_id: str
+    #: base64url credential id (``PublicKeyCredential.id``).
+    credential_id: str
+    rp_id: str
+    rp_name: Optional[str]
+    #: Origin it was registered on.
+    origin: str
+    user_name: Optional[str]
+    user_display_name: Optional[str]
+    user_handle: str
+    algorithm: Literal["ES256", "EdDSA", "RS256"]
+    cose_algorithm: int
+    #: COSE_Key, base64url.
+    public_key: str
+    authenticator_attachment: Literal["platform", "cross-platform"]
+    aaguid: str
+    sign_count: int
+    created_at: str
+    last_used_at: Optional[str]
+    revoked_at: Optional[str]
+    revoked_reason: Optional[str]
+
+
+class RegisteredPasskey(TypedDict):
+    passkey_id: str
+    identity_id: str
+    credential_id: str
+    rp_id: str
+    origin: str
+    user_name: Optional[str]
+    algorithm: str
+    sign_count: int
+    identity_expires_at: str
+    warning: str
+    replaced_passkey_ids: List[str]
+    #: RegistrationResponseJSON: the result of ``navigator.credentials.create()`` for the page.
+    response: Dict[str, Any]
+
+
+class PasskeyAssertion(TypedDict):
+    passkey_id: str
+    identity_id: str
+    credential_id: str
+    rp_id: str
+    origin: str
+    user_name: Optional[str]
+    sign_count: int
+    #: AuthenticationResponseJSON: the result of ``navigator.credentials.get()`` for the page.
+    response: Dict[str, Any]
+
+
+class DeletedPasskey(TypedDict):
+    passkey_id: str
+    status: Literal["revoked"]

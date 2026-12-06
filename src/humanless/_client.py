@@ -21,7 +21,7 @@ from typing import (
     Union,
     cast,
 )
-from urllib.parse import quote, urlencode
+from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 
@@ -32,12 +32,21 @@ from ._types import (
     AuditSource,
     CreatedApiKey,
     DeletedIdentity,
+    DeletedSaved,
     Identity,
     IdentityChannel,
     IdentityPage,
     KeyPermission,
     KeyScope,
+    DeletedPasskey,
     Message,
+    SavedLogin,
+    SavedLoginWithPassword,
+    SavedSession,
+    SavedSessionWithState,
+    Passkey,
+    PasskeyAssertion,
+    RegisteredPasskey,
     TotpCode,
     WaitChannel,
 )
@@ -150,6 +159,43 @@ def _iso(v: Union[str, datetime, None]) -> Optional[str]:
     return v
 
 
+_UNSET: Any = object()
+_SESSION_GONE = ("session_not_found", "session_expired")
+
+
+def _site(origin: str) -> str:
+    """Origin for the URL path: a full http(s) URL keeps only scheme + host (the API normalizes the rest)."""
+    s = str(origin).strip()
+    if s.lower().startswith(("http://", "https://")):
+        parts = urlsplit(s)
+        if parts.netloc:
+            return f"{parts.scheme.lower()}://{parts.netloc}"
+    return s
+
+
+def _site_path(identity_id: str, kind: str, origin: str) -> str:
+    return f"/v1/identities/{_seg(identity_id)}/{kind}/{quote(_site(origin), safe='')}"
+
+
+def _login_body(username: Any, password: Any, notes: Any) -> Dict[str, Any]:
+    body: Dict[str, Any] = {}
+    for k, v in (("username", username), ("password", password), ("notes", notes)):
+        if v is not _UNSET:
+            body[k] = v
+    return body
+
+
+def _generate_body(username: Optional[str], length: Optional[int], symbols: Optional[bool]) -> Dict[str, Any]:
+    return {k: v for k, v in (("username", username), ("length", length), ("symbols", symbols)) if v is not None}
+
+
+def _session_body(state: Dict[str, Any], expires_at: Any) -> Dict[str, Any]:
+    body: Dict[str, Any] = {"storage_state": state}
+    if expires_at is not _UNSET:
+        body["expires_at"] = _iso(expires_at)
+    return body
+
+
 def _list_path(status: Optional[str], limit: Optional[int], cursor: Optional[str]) -> str:
     return "/v1/identities" + _qs({"status": status, "limit": limit, "cursor": cursor})
 
@@ -221,6 +267,73 @@ def _iso_to_ms(s: str) -> int:
     epoch = datetime(1970, 1, 1, tzinfo=timezone.utc)
     delta = dt - epoch
     return (delta.days * 86400 + delta.seconds) * 1000 + delta.microseconds // 1000
+
+
+def _passkeys_path(identity_id: str, rest: str = "") -> str:
+    return f"/v1/identities/{_seg(identity_id)}/passkeys{rest}"
+
+
+def _passkey_body(options: Dict[str, Any], origin: str, credential_id: Optional[str] = None) -> Dict[str, Any]:
+    if not isinstance(options, dict):
+        raise TypeError("options must be the WebAuthn options dict the site produced (its JSON form)")
+    body: Dict[str, Any] = {"options": options, "origin": origin}
+    if credential_id:
+        body["credential_id"] = credential_id
+    return body
+
+
+def _passkeys_list_path(identity_id: str, rp_id: Optional[str], include_revoked: bool) -> str:
+    params: Dict[str, Any] = {}
+    if rp_id:
+        params["rp_id"] = rp_id
+    if include_revoked:
+        params["include_revoked"] = "true"
+    q = urlencode(params)
+    return _passkeys_path(identity_id) + (f"?{q}" if q else "")
+
+
+class IdentityPasskeys:
+    """``hl.passkeys(identity_id)``: one identity's passkeys (``register``, ``assert_`` / ``sign_in``, ``list``, ``delete``)."""
+
+    def __init__(self, hl: "Humanless", identity_id: str):
+        self._hl = hl
+        self.identity_id = identity_id
+
+    def register(self, options: Dict[str, Any], origin: str) -> RegisteredPasskey:
+        return self._hl.register_passkey(self.identity_id, options, origin)
+
+    def assert_(self, options: Dict[str, Any], origin: str, *, credential_id: Optional[str] = None) -> PasskeyAssertion:
+        return self._hl.assert_passkey(self.identity_id, options, origin, credential_id=credential_id)
+
+    sign_in = assert_
+
+    def list(self, *, rp_id: Optional[str] = None, include_revoked: bool = False) -> List[Passkey]:
+        return self._hl.list_passkeys(self.identity_id, rp_id=rp_id, include_revoked=include_revoked)
+
+    def delete(self, passkey_id: str) -> DeletedPasskey:
+        return self._hl.delete_passkey(self.identity_id, passkey_id)
+
+
+class AsyncIdentityPasskeys:
+    """Async variant of :class:`IdentityPasskeys`."""
+
+    def __init__(self, hl: "AsyncHumanless", identity_id: str):
+        self._hl = hl
+        self.identity_id = identity_id
+
+    async def register(self, options: Dict[str, Any], origin: str) -> RegisteredPasskey:
+        return await self._hl.register_passkey(self.identity_id, options, origin)
+
+    async def assert_(self, options: Dict[str, Any], origin: str, *, credential_id: Optional[str] = None) -> PasskeyAssertion:
+        return await self._hl.assert_passkey(self.identity_id, options, origin, credential_id=credential_id)
+
+    sign_in = assert_
+
+    async def list(self, *, rp_id: Optional[str] = None, include_revoked: bool = False) -> List[Passkey]:
+        return await self._hl.list_passkeys(self.identity_id, rp_id=rp_id, include_revoked=include_revoked)
+
+    async def delete(self, passkey_id: str) -> DeletedPasskey:
+        return await self._hl.delete_passkey(self.identity_id, passkey_id)
 
 
 class _WaitState:
@@ -320,8 +433,7 @@ class Humanless:
     ) -> Identity:
         """``POST /v1/identities``.
 
-        :param channels: Default ``["email"]``. ``"sms"`` (coming soon) needs a paid plan and leases one of the
-            account's dedicated numbers. Add ``"totp"`` for 2FA.
+        :param channels: Default ``["email"]``. ``"sms"`` is not available yet (a later add-on). Add ``"totp"`` for 2FA.
         :param domain: Email domain to use (a platform domain or one of your verified domains).
         :param ttl_seconds: Lifetime in seconds (server default 1 hour).
         """
@@ -348,6 +460,98 @@ class Humanless:
         :param cursor: ``next_cursor`` from the previous page.
         """
         return cast(IdentityPage, self._request("GET", _list_path(status, limit, cursor)))
+
+    # ---- saved logins and browser sessions (for your own apps, or apps you have permission to test)
+
+    def identity(self, identity_id: str) -> "IdentityHandle":
+        """Saved logins and sessions of one identity: ``hl.identity(id).logins.save(...)`` / ``.sessions.load(...)``."""
+        return IdentityHandle(self, identity_id)
+
+    def save_login(
+        self, identity_id: str, origin: str, *, username: Any = _UNSET, password: Any = _UNSET, notes: Any = _UNSET
+    ) -> SavedLogin:
+        """``PUT /v1/identities/:id/logins/:origin``. Omitted fields keep their saved value; ``None`` clears. Never echoes the password."""
+        return cast(SavedLogin, self._request("PUT", _site_path(identity_id, "logins", origin), _login_body(username, password, notes)))
+
+    def generate_password(
+        self, identity_id: str, origin: str, *, username: Optional[str] = None, length: Optional[int] = None, symbols: Optional[bool] = None
+    ) -> SavedLoginWithPassword:
+        """``POST .../logins/:origin/generate-password``: a strong password, stored and returned once."""
+        path = _site_path(identity_id, "logins", origin) + "/generate-password"
+        return cast(SavedLoginWithPassword, self._request("POST", path, _generate_body(username, length, symbols)))
+
+    def get_login(self, identity_id: str, origin: str) -> SavedLoginWithPassword:
+        """``GET .../logins/:origin``: the login with its password (needs the "secrets" permission; audited)."""
+        return cast(SavedLoginWithPassword, self._request("GET", _site_path(identity_id, "logins", origin)))
+
+    def list_logins(self, identity_id: str) -> List[SavedLogin]:
+        """``GET .../logins``: metadata only."""
+        return cast(List[SavedLogin], self._request("GET", f"/v1/identities/{_seg(identity_id)}/logins")["logins"])
+
+    def delete_login(self, identity_id: str, origin: str) -> DeletedSaved:
+        """``DELETE .../logins/:origin``. Idempotent."""
+        return cast(DeletedSaved, self._request("DELETE", _site_path(identity_id, "logins", origin)))
+
+    def save_session(self, identity_id: str, origin: str, storage_state: Dict[str, Any], *, expires_at: Any = _UNSET) -> SavedSession:
+        """``PUT .../sessions/:origin``: a Playwright storage state (``context.storage_state()``), at most 512 KB."""
+        path = _site_path(identity_id, "sessions", origin)
+        return cast(SavedSession, self._request("PUT", path, _session_body(storage_state, expires_at)))
+
+    def get_session(self, identity_id: str, origin: str) -> SavedSessionWithState:
+        """``GET .../sessions/:origin`` (needs the "secrets" permission; audited)."""
+        return cast(SavedSessionWithState, self._request("GET", _site_path(identity_id, "sessions", origin)))
+
+    def load_session(self, identity_id: str, origin: str) -> Optional[Dict[str, Any]]:
+        """The saved storage state, or None when none is saved or it expired."""
+        try:
+            return self.get_session(identity_id, origin)["storage_state"]
+        except HumanlessError as e:
+            if e.code in _SESSION_GONE:
+                return None
+            raise
+
+    def list_sessions(self, identity_id: str) -> List[SavedSession]:
+        """``GET .../sessions``: metadata only."""
+        return cast(List[SavedSession], self._request("GET", f"/v1/identities/{_seg(identity_id)}/sessions")["sessions"])
+
+    def delete_session(self, identity_id: str, origin: str) -> DeletedSaved:
+        """``DELETE .../sessions/:origin``. Idempotent."""
+        return cast(DeletedSaved, self._request("DELETE", _site_path(identity_id, "sessions", origin)))
+
+    # ---- passkeys (WebAuthn): Humanless acts as the authenticator; private keys never leave the server ----
+
+    def register_passkey(self, identity_id: str, options: Dict[str, Any], origin: str) -> RegisteredPasskey:
+        """``POST /v1/identities/:id/passkeys/register``: ``navigator.credentials.create()`` on behalf of the page.
+
+        For your own apps, or apps you have permission to test.
+
+        :param options: What the page passed as ``publicKey`` (PublicKeyCredentialCreationOptionsJSON: base64url strings).
+        :param origin: The page's origin (or URL), e.g. ``https://app.example.com``; it must match the site's RP ID.
+        :returns: ``response`` is the registration response JSON to hand to the page / the site's verify endpoint.
+        """
+        return cast(RegisteredPasskey, self._request("POST", _passkeys_path(identity_id, "/register"), _passkey_body(options, origin)))
+
+    def assert_passkey(
+        self, identity_id: str, options: Dict[str, Any], origin: str, *, credential_id: Optional[str] = None
+    ) -> PasskeyAssertion:
+        """``POST /v1/identities/:id/passkeys/assert``: sign in (``navigator.credentials.get()``); the sign count goes up by one.
+
+        :param credential_id: Picks one of several passkeys for the site when it lists no ``allowCredentials``.
+        """
+        body = _passkey_body(options, origin, credential_id)
+        return cast(PasskeyAssertion, self._request("POST", _passkeys_path(identity_id, "/assert"), body))
+
+    def list_passkeys(self, identity_id: str, *, rp_id: Optional[str] = None, include_revoked: bool = False) -> List[Passkey]:
+        """``GET /v1/identities/:id/passkeys``: never includes private keys."""
+        return cast(List[Passkey], self._request("GET", _passkeys_list_path(identity_id, rp_id, include_revoked))["passkeys"])
+
+    def delete_passkey(self, identity_id: str, passkey_id: str) -> DeletedPasskey:
+        """``DELETE /v1/identities/:id/passkeys/:pid``: destroys the private key. Idempotent."""
+        return cast(DeletedPasskey, self._request("DELETE", _passkeys_path(identity_id, f"/{_seg(passkey_id)}")))
+
+    def passkeys(self, identity_id: str) -> IdentityPasskeys:
+        """One identity's passkeys: ``hl.passkeys(id).register(options, origin)``, ``.assert_(...)``, ``.list()``, ``.delete(pid)``."""
+        return IdentityPasskeys(self, identity_id)
 
     def list_keys(self) -> List[ApiKey]:
         """``GET /v1/keys``: the account's API keys (needs a full account key)."""
@@ -533,6 +737,77 @@ class AsyncHumanless:
         """See :meth:`Humanless.list_identities`."""
         return cast(IdentityPage, await self._request("GET", _list_path(status, limit, cursor)))
 
+    # ---- saved logins and browser sessions (see the sync client)
+
+    def identity(self, identity_id: str) -> "AsyncIdentityHandle":
+        return AsyncIdentityHandle(self, identity_id)
+
+    async def save_login(
+        self, identity_id: str, origin: str, *, username: Any = _UNSET, password: Any = _UNSET, notes: Any = _UNSET
+    ) -> SavedLogin:
+        body = _login_body(username, password, notes)
+        return cast(SavedLogin, await self._request("PUT", _site_path(identity_id, "logins", origin), body))
+
+    async def generate_password(
+        self, identity_id: str, origin: str, *, username: Optional[str] = None, length: Optional[int] = None, symbols: Optional[bool] = None
+    ) -> SavedLoginWithPassword:
+        path = _site_path(identity_id, "logins", origin) + "/generate-password"
+        return cast(SavedLoginWithPassword, await self._request("POST", path, _generate_body(username, length, symbols)))
+
+    async def get_login(self, identity_id: str, origin: str) -> SavedLoginWithPassword:
+        return cast(SavedLoginWithPassword, await self._request("GET", _site_path(identity_id, "logins", origin)))
+
+    async def list_logins(self, identity_id: str) -> List[SavedLogin]:
+        return cast(List[SavedLogin], (await self._request("GET", f"/v1/identities/{_seg(identity_id)}/logins"))["logins"])
+
+    async def delete_login(self, identity_id: str, origin: str) -> DeletedSaved:
+        return cast(DeletedSaved, await self._request("DELETE", _site_path(identity_id, "logins", origin)))
+
+    async def save_session(
+        self, identity_id: str, origin: str, storage_state: Dict[str, Any], *, expires_at: Any = _UNSET
+    ) -> SavedSession:
+        path = _site_path(identity_id, "sessions", origin)
+        return cast(SavedSession, await self._request("PUT", path, _session_body(storage_state, expires_at)))
+
+    async def get_session(self, identity_id: str, origin: str) -> SavedSessionWithState:
+        return cast(SavedSessionWithState, await self._request("GET", _site_path(identity_id, "sessions", origin)))
+
+    async def load_session(self, identity_id: str, origin: str) -> Optional[Dict[str, Any]]:
+        try:
+            return (await self.get_session(identity_id, origin))["storage_state"]
+        except HumanlessError as e:
+            if e.code in _SESSION_GONE:
+                return None
+            raise
+
+    async def list_sessions(self, identity_id: str) -> List[SavedSession]:
+        return cast(List[SavedSession], (await self._request("GET", f"/v1/identities/{_seg(identity_id)}/sessions"))["sessions"])
+
+    async def delete_session(self, identity_id: str, origin: str) -> DeletedSaved:
+        return cast(DeletedSaved, await self._request("DELETE", _site_path(identity_id, "sessions", origin)))
+
+    # ---- passkeys: see Humanless.register_passkey -------------------------------------------------------
+
+    async def register_passkey(self, identity_id: str, options: Dict[str, Any], origin: str) -> RegisteredPasskey:
+        body = _passkey_body(options, origin)
+        return cast(RegisteredPasskey, await self._request("POST", _passkeys_path(identity_id, "/register"), body))
+
+    async def assert_passkey(
+        self, identity_id: str, options: Dict[str, Any], origin: str, *, credential_id: Optional[str] = None
+    ) -> PasskeyAssertion:
+        body = _passkey_body(options, origin, credential_id)
+        return cast(PasskeyAssertion, await self._request("POST", _passkeys_path(identity_id, "/assert"), body))
+
+    async def list_passkeys(self, identity_id: str, *, rp_id: Optional[str] = None, include_revoked: bool = False) -> List[Passkey]:
+        r = await self._request("GET", _passkeys_list_path(identity_id, rp_id, include_revoked))
+        return cast(List[Passkey], r["passkeys"])
+
+    async def delete_passkey(self, identity_id: str, passkey_id: str) -> DeletedPasskey:
+        return cast(DeletedPasskey, await self._request("DELETE", _passkeys_path(identity_id, f"/{_seg(passkey_id)}")))
+
+    def passkeys(self, identity_id: str) -> AsyncIdentityPasskeys:
+        return AsyncIdentityPasskeys(self, identity_id)
+
     async def list_keys(self) -> List[ApiKey]:
         return cast(List[ApiKey], (await self._request("GET", "/v1/keys"))["keys"])
 
@@ -641,3 +916,161 @@ def with_identity(
 ) -> ContextManager[Identity]:
     """Module-level form of :meth:`Humanless.with_identity` (mirrors the TS ``withIdentity(hl, opts, fn)``)."""
     return hl.with_identity(channels, domain=domain, ttl_seconds=ttl_seconds)
+
+
+# ---------------------------------------------------------------------------------------------- identity handles
+
+#: localStorage marker written by restore_context so the saved values are applied once per context.
+_RESTORE_SCRIPT = """
+(() => {
+  const saved = %s;
+  const mine = saved.find((o) => o.origin === location.origin);
+  if (!mine) return;
+  try {
+    if (localStorage.getItem("__humanless_session_restored")) return;
+    for (const { name, value } of mine.localStorage || []) localStorage.setItem(name, value);
+    localStorage.setItem("__humanless_session_restored", "1");
+  } catch (e) {}
+})();
+"""
+
+
+def _restore_script(state: Dict[str, Any]) -> Optional[str]:
+    origins = [o for o in state.get("origins", []) if o.get("localStorage")]
+    return _RESTORE_SCRIPT % json.dumps(origins) if origins else None
+
+
+class _Logins:
+    def __init__(self, hl: Humanless, identity_id: str) -> None:
+        self._hl, self._id = hl, identity_id
+
+    def save(self, origin: str, *, username: Any = _UNSET, password: Any = _UNSET, notes: Any = _UNSET) -> SavedLogin:
+        return self._hl.save_login(self._id, origin, username=username, password=password, notes=notes)
+
+    def generate_password(
+        self, origin: str, *, username: Optional[str] = None, length: Optional[int] = None, symbols: Optional[bool] = None
+    ) -> SavedLoginWithPassword:
+        return self._hl.generate_password(self._id, origin, username=username, length=length, symbols=symbols)
+
+    def get(self, origin: str) -> SavedLoginWithPassword:
+        return self._hl.get_login(self._id, origin)
+
+    def list(self) -> List[SavedLogin]:
+        return self._hl.list_logins(self._id)
+
+    def delete(self, origin: str) -> DeletedSaved:
+        return self._hl.delete_login(self._id, origin)
+
+
+class _Sessions:
+    def __init__(self, hl: Humanless, identity_id: str) -> None:
+        self._hl, self._id = hl, identity_id
+
+    def save(self, origin: str, storage_state: Dict[str, Any], *, expires_at: Any = _UNSET) -> SavedSession:
+        """``identity.sessions.save(origin, context.storage_state())``."""
+        return self._hl.save_session(self._id, origin, storage_state, expires_at=expires_at)
+
+    def load(self, origin: str) -> Optional[Dict[str, Any]]:
+        """The saved storage state (pass to ``browser.new_context(storage_state=...)``), or None."""
+        return self._hl.load_session(self._id, origin)
+
+    def get(self, origin: str) -> SavedSessionWithState:
+        return self._hl.get_session(self._id, origin)
+
+    def list(self) -> List[SavedSession]:
+        return self._hl.list_sessions(self._id)
+
+    def delete(self, origin: str) -> DeletedSaved:
+        return self._hl.delete_session(self._id, origin)
+
+    def save_context(self, origin: str, context: Any, *, expires_at: Any = _UNSET) -> SavedSession:
+        """Saves a Playwright (sync API) BrowserContext's session: cookies + localStorage."""
+        return self.save(origin, context.storage_state(), expires_at=expires_at)
+
+    def restore_context(self, origin: str, context: Any) -> bool:
+        """Loads the saved session into an existing Playwright (sync API) BrowserContext. False if none is saved."""
+        state = self.load(origin)
+        if state is None:
+            return False
+        if state.get("cookies"):
+            context.add_cookies(state["cookies"])
+        script = _restore_script(state)
+        if script:
+            context.add_init_script(script=script)
+        return True
+
+
+class IdentityHandle:
+    """``hl.identity(identity_id)``: ``.logins`` and ``.sessions`` of one identity."""
+
+    def __init__(self, hl: Humanless, identity_id: str) -> None:
+        self.id = identity_id
+        self.logins = _Logins(hl, identity_id)
+        self.sessions = _Sessions(hl, identity_id)
+
+
+class _AsyncLogins:
+    def __init__(self, hl: AsyncHumanless, identity_id: str) -> None:
+        self._hl, self._id = hl, identity_id
+
+    async def save(self, origin: str, *, username: Any = _UNSET, password: Any = _UNSET, notes: Any = _UNSET) -> SavedLogin:
+        return await self._hl.save_login(self._id, origin, username=username, password=password, notes=notes)
+
+    async def generate_password(
+        self, origin: str, *, username: Optional[str] = None, length: Optional[int] = None, symbols: Optional[bool] = None
+    ) -> SavedLoginWithPassword:
+        return await self._hl.generate_password(self._id, origin, username=username, length=length, symbols=symbols)
+
+    async def get(self, origin: str) -> SavedLoginWithPassword:
+        return await self._hl.get_login(self._id, origin)
+
+    async def list(self) -> List[SavedLogin]:
+        return await self._hl.list_logins(self._id)
+
+    async def delete(self, origin: str) -> DeletedSaved:
+        return await self._hl.delete_login(self._id, origin)
+
+
+class _AsyncSessions:
+    def __init__(self, hl: AsyncHumanless, identity_id: str) -> None:
+        self._hl, self._id = hl, identity_id
+
+    async def save(self, origin: str, storage_state: Dict[str, Any], *, expires_at: Any = _UNSET) -> SavedSession:
+        return await self._hl.save_session(self._id, origin, storage_state, expires_at=expires_at)
+
+    async def load(self, origin: str) -> Optional[Dict[str, Any]]:
+        return await self._hl.load_session(self._id, origin)
+
+    async def get(self, origin: str) -> SavedSessionWithState:
+        return await self._hl.get_session(self._id, origin)
+
+    async def list(self) -> List[SavedSession]:
+        return await self._hl.list_sessions(self._id)
+
+    async def delete(self, origin: str) -> DeletedSaved:
+        return await self._hl.delete_session(self._id, origin)
+
+    async def save_context(self, origin: str, context: Any, *, expires_at: Any = _UNSET) -> SavedSession:
+        """Saves a Playwright (async API) BrowserContext's session."""
+        return await self.save(origin, await context.storage_state(), expires_at=expires_at)
+
+    async def restore_context(self, origin: str, context: Any) -> bool:
+        """Loads the saved session into an existing Playwright (async API) BrowserContext. False if none is saved."""
+        state = await self.load(origin)
+        if state is None:
+            return False
+        if state.get("cookies"):
+            await context.add_cookies(state["cookies"])
+        script = _restore_script(state)
+        if script:
+            await context.add_init_script(script=script)
+        return True
+
+
+class AsyncIdentityHandle:
+    """``AsyncHumanless.identity(identity_id)``: awaitable ``.logins`` and ``.sessions``."""
+
+    def __init__(self, hl: AsyncHumanless, identity_id: str) -> None:
+        self.id = identity_id
+        self.logins = _AsyncLogins(hl, identity_id)
+        self.sessions = _AsyncSessions(hl, identity_id)

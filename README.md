@@ -10,7 +10,7 @@ The official Python SDK. Python 3.9+, one dependency (`httpx`). Sync and async c
 pip install humanless            # or: pip install "humanless[pytest]"
 ```
 
-Get an API key at https://api.usehumanless.com/app (credits from $20, no subscription; see [pricing](https://usehumanless.com/#pricing)) and set `HUMANLESS_API_KEY`.
+Get an API key at https://api.usehumanless.com/app (pay as you go from $10 of credits, or plans from $17/month; see [pricing](https://usehumanless.com/pricing.md)) and set `HUMANLESS_API_KEY`.
 
 ## Quickstart
 
@@ -98,6 +98,9 @@ async with AsyncHumanless() as hl:
 | `list_identities(*, status=None, limit=None, cursor=None)` | `GET /v1/identities`: the identities this key can use, newest first. |
 | `create_key(*, agent_name=None, scope=None, identity_ids=None, permissions=None, expires_at=None)` / `list_keys()` / `revoke_key(key_id)` | Scoped keys for agents: limit a key to specific identities and to `read` + `totp`. Needs your full account key. The new `key` is shown once. |
 | `audit(*, identity_id=None, action=None, since=None, until=None, limit=None, cursor=None)` | `GET /v1/audit`: who read which code, when, over REST/MCP/dashboard. Codes and bodies are never logged. |
+| `identity(id).logins.save(origin, *, username=..., password=..., notes=...)` / `.generate_password(origin)` / `.get(origin)` / `.list()` / `.delete(origin)` | Saved logins: the username and password an identity uses on a site. `generate_password` stores a strong password and returns it once. `get` returns the password and needs the `secrets` permission. |
+| `identity(id).sessions.save(origin, context.storage_state())` / `.load(origin)` / `.save_context(origin, context)` / `.restore_context(origin, context)` | Saved browser sessions (Playwright storage state, at most 512 KB). `load` returns the state or `None`, for `browser.new_context(storage_state=...)`; `restore_context` loads it into an existing context. Reading needs the `secrets` permission. Saved logins and sessions end with their identity. |
+| `passkeys(identity_id).register(options, origin)` / `.assert_(options, origin, *, credential_id=None)` (alias `.sign_in`) / `.list()` / `.delete(passkey_id)` | Passkeys (WebAuthn) for your own apps, or apps you have permission to test: Humanless is the authenticator and keeps the private key. `options` is the dict the page passes to `navigator.credentials.create/get` (JSON form), `origin` the page origin; `["response"]` is what the page gets back. Also `register_passkey`, `assert_passkey`, `list_passkeys`, `delete_passkey`. |
 
 Responses are plain dicts, typed with `TypedDict` (`Identity`, `Message`, `TotpCode`).
 
@@ -115,6 +118,6 @@ claude mcp add --transport http humanless https://api.usehumanless.com/mcp --hea
 
 `npx humanless init` (from the npm package) writes the equivalent config for Cursor, VS Code, Codex and Windsurf.
 
-SMS (dedicated US numbers) is coming soon; email and TOTP work today.
+Email and TOTP work today; SMS comes later as an add-on.
 
 Docs: https://usehumanless.com/docs · LLM-readable docs: https://usehumanless.com/llms.txt · License: MIT

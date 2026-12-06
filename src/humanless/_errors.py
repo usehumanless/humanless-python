@@ -37,6 +37,23 @@ class HumanlessError(Exception):
         return self.code == "credits_exhausted"
 
     @property
+    def is_plan_limit(self) -> bool:
+        """True for ``plan_limit`` (429): the plan's cap on identities active at the same time is reached.
+        Delete identities you are done with, or upgrade (``details["upgrade_url"]``). Not a rate limit."""
+        return self.code == "plan_limit"
+
+    @property
+    def is_email_quota_exceeded(self) -> bool:
+        """True for ``email_quota_exceeded`` (402): the plan's included emails are used up and credits can't
+        pay for more. Existing identities keep receiving mail; new identities are refused until a top-up."""
+        return self.code == "email_quota_exceeded"
+
+    @property
+    def is_plan_upgrade_required(self) -> bool:
+        """True for ``plan_upgrade_required`` (403): a Team / Scale feature (scoped keys, audit log)."""
+        return self.code == "plan_upgrade_required"
+
+    @property
     def is_forbidden(self) -> bool:
         """True for ``forbidden`` (403): this API key lacks a permission (``details["required_permission"]``)
         or the route needs an account-wide key (``details["required_scope"]``). Don't retry with the same key."""
