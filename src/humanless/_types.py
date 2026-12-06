@@ -31,6 +31,30 @@ class Message(TypedDict):
     raw_snippet: str
 
 
+class Approval(TypedDict):
+    """A human approval request for a code or link (identities with ``require_approval``)."""
+
+    approval_id: str
+    status: Literal["pending", "approved", "denied", "expired"]
+    expires_at: str
+    review_url: str
+
+
+class ApprovalPending(TypedDict):
+    """What ``GET /wait`` answers (HTTP 202) while a code is held for the owner's approval."""
+
+    status: Literal["approval_pending"]
+    type: Literal["otp", "magic_link", "raw"]
+    code: None
+    url: None
+    channel: Literal["email", "sms"]
+    sender: str
+    subject: None
+    received_at: str
+    raw_snippet: str
+    approval: Approval
+
+
 class TotpCode(TypedDict):
     code: str
     seconds_remaining: int

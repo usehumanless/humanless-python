@@ -108,6 +108,46 @@ Errors raise `HumanlessError` with `status`, `code` (for example `unauthorized`,
 
 Pass `since` (Unix ms from `now_ms()`, or a `datetime`, taken just before you trigger the send) so the wait is race-free and repeatable.
 
+## Webhooks
+
+Team and Scale plans can get a signed HTTPS request when a code arrives, an identity is created or deleted, or a code
+needs the owner's approval. Verify each request with the endpoint's signing secret (shown once when you add it). Pass
+the raw body bytes:
+
+```python
+from humanless import verify_webhook, WebhookVerificationError
+
+@app.post("/humanless")
+async def humanless_hook(request: Request):
+    try:
+        event = verify_webhook(await request.body(), request.headers.get("Humanless-Signature"),
+                               os.environ["HUMANLESS_WEBHOOK_SECRET"])
+    except WebhookVerificationError as e:
+        return Response(e.reason, status_code=400)
+    if event["type"] == "message.received":
+        print(event["data"]["code"])
+    return Response(status_code=200)
+```
+
+Retries reuse the event `id`: use it to de-duplicate. Docs: https://usehumanless.com/docs/webhooks
+
+## Human approval
+
+Identities created with `require_approval=True` hold every code and link until the account owner approves it in the
+dashboard (or from Slack). The wait methods keep waiting through it:
+
+```python
+idn = hl.create_identity(require_approval=True)
+code = hl.wait_for_code(
+    idn["identity_id"],
+    timeout=600,
+    on_approval_pending=lambda p: print("Waiting for the owner:", p["approval"]["review_url"]),
+)["code"]
+```
+
+A denial raises `HumanlessError` with code `approval_denied`; a request nobody answers within 10 minutes raises
+`approval_expired`. Docs: https://usehumanless.com/docs/approvals
+
 ## MCP (for agents driving a browser)
 
 Remote MCP server: `https://api.usehumanless.com/mcp` (streamable HTTP, `Authorization: Bearer $HUMANLESS_API_KEY`). Tools: `create_verification_identity`, `wait_for_verification_code`, `get_totp_code`, `delete_verification_identity`.

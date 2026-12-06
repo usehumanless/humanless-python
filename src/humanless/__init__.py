@@ -11,10 +11,22 @@
 Use Humanless only for apps you own or are authorized to test.
 """
 
-from ._client import AsyncHumanless, AsyncIdentityHandle, AsyncIdentityPasskeys, Humanless, IdentityHandle, IdentityPasskeys, now_ms, with_identity
+from ._client import (
+    AsyncHumanless,
+    AsyncIdentityHandle,
+    AsyncIdentityPasskeys,
+    Humanless,
+    IdentityHandle,
+    IdentityPasskeys,
+    is_approval_pending,
+    now_ms,
+    with_identity,
+)
 from ._errors import HumanlessError, HumanlessTimeoutError
 from ._types import (
     ApiKey,
+    Approval,
+    ApprovalPending,
     AuditEvent,
     AuditPage,
     CreatedApiKey,
@@ -37,9 +49,22 @@ from ._types import (
     WaitChannel,
 )
 from ._version import __version__
+from ._webhook import (
+    DEFAULT_WEBHOOK_TOLERANCE_SECONDS,
+    WEBHOOK_SIGNATURE_HEADER,
+    WebhookVerificationError,
+    verify_webhook,
+)
 
 __all__ = [
     "ApiKey",
+    "Approval",
+    "ApprovalPending",
+    "DEFAULT_WEBHOOK_TOLERANCE_SECONDS",
+    "WEBHOOK_SIGNATURE_HEADER",
+    "WebhookVerificationError",
+    "is_approval_pending",
+    "verify_webhook",
     "AuditEvent",
     "AuditPage",
     "CreatedApiKey",

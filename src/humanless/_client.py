@@ -17,6 +17,7 @@ from typing import (
     List,
     Optional,
     Sequence,
+    Set,
     Tuple,
     Union,
     cast,
@@ -28,6 +29,7 @@ import httpx
 from ._errors import HumanlessError, HumanlessTimeoutError, _js_num
 from ._types import (
     ApiKey,
+    ApprovalPending,
     AuditPage,
     AuditSource,
     CreatedApiKey,
@@ -60,6 +62,7 @@ DEFAULT_WAIT_SECONDS = 60
 DEFAULT_HTTP_TIMEOUT = 30.0
 
 Since = Union[int, float, datetime]
+OnApprovalPending = Callable[[ApprovalPending], None]
 
 
 def now_ms() -> int:
@@ -136,9 +139,14 @@ def _handle_response(res: httpx.Response) -> Any:
 
 
 def _identity_body(
-    channels: Optional[Sequence[IdentityChannel]], domain: Optional[str], ttl_seconds: Optional[int]
+    channels: Optional[Sequence[IdentityChannel]],
+    domain: Optional[str],
+    ttl_seconds: Optional[int],
+    require_approval: Optional[bool] = None,
 ) -> Dict[str, Any]:
     body: Dict[str, Any] = {}
+    if require_approval is not None:
+        body["require_approval"] = require_approval
     if channels is not None:
         body["channels"] = list(channels)
     if domain is not None:
@@ -339,8 +347,17 @@ class AsyncIdentityPasskeys:
 class _WaitState:
     """One wait call's deadline / `since` bookkeeping, shared by the sync and async loops."""
 
-    def __init__(self, identity_id: str, channel: WaitChannel, timeout: Optional[float], since: Optional[Since]):
+    def __init__(
+        self,
+        identity_id: str,
+        channel: WaitChannel,
+        timeout: Optional[float],
+        since: Optional[Since],
+        on_approval_pending: Optional[OnApprovalPending] = None,
+    ):
         self.identity_id = identity_id
+        self.on_approval_pending = on_approval_pending
+        self.notified: Set[str] = set()
         self.channel = channel
         self.total = DEFAULT_WAIT_SECONDS if timeout is None else timeout
         self.deadline = time.monotonic() + self.total
@@ -358,6 +375,23 @@ class _WaitState:
             s = max(self.since, _iso_to_ms(self.seen_until) + 1) if self.seen_until else self.since
             q["since"] = str(int(s // 1))
         return f"/v1/identities/{_seg(self.identity_id)}/wait?{urlencode(q)}", float(round_s)
+
+    def held(self, msg: Any) -> bool:
+        """True (after reporting it once) when GET /wait answered 202 approval_pending: keep waiting without
+        advancing ``since`` past the held message. The server answers again when the owner decides."""
+        if not is_approval_pending(msg):
+            return False
+        approval_id = msg["approval"]["approval_id"]
+        if approval_id not in self.notified:
+            self.notified.add(approval_id)
+            if self.on_approval_pending is not None:
+                self.on_approval_pending(cast(ApprovalPending, msg))
+        return True
+
+
+def is_approval_pending(m: Any) -> bool:
+    """True for the 202 ``approval_pending`` answer of ``GET /wait`` (identity with ``require_approval``)."""
+    return isinstance(m, dict) and m.get("status") == "approval_pending"
 
 
 def _accept_any(m: Message) -> bool:
@@ -430,14 +464,17 @@ class Humanless:
         *,
         domain: Optional[str] = None,
         ttl_seconds: Optional[int] = None,
+        require_approval: Optional[bool] = None,
     ) -> Identity:
         """``POST /v1/identities``.
 
         :param channels: Default ``["email"]``. ``"sms"`` is not available yet (a later add-on). Add ``"totp"`` for 2FA.
         :param domain: Email domain to use (a platform domain or one of your verified domains).
         :param ttl_seconds: Lifetime in seconds (server default 1 hour).
+        :param require_approval: Hold every code/link until the account owner approves it (where the server has
+            human approval turned on).
         """
-        return cast(Identity, self._request("POST", "/v1/identities", _identity_body(channels, domain, ttl_seconds)))
+        return cast(Identity, self._request("POST", "/v1/identities", _identity_body(channels, domain, ttl_seconds, require_approval)))
 
     def get_identity(self, identity_id: str) -> Identity:
         """``GET /v1/identities/:id``."""
@@ -601,6 +638,7 @@ class Humanless:
         channel: WaitChannel = "any",
         timeout: Optional[float] = None,
         since: Optional[Since] = None,
+        on_approval_pending: Optional[OnApprovalPending] = None,
     ) -> Message:
         """Waits for the next message (any type). Long-polls ``GET /wait``, re-polling on 408 until the
         overall deadline. Each returned message is consumed: the next call returns the next one.
@@ -610,8 +648,12 @@ class Humanless:
         :param since: Unix ms (or a ``datetime``). Only messages received at/after this instant are eligible,
             consumed or not. Pass :func:`now_ms` taken just BEFORE you trigger the send to make the wait
             race-free and re-readable.
+        :param on_approval_pending: Called once per approval request when the identity requires approval and the
+            message is waiting for the account owner (e.g. print ``p["approval"]["review_url"]``). The wait keeps
+            going: approved returns the message, denied raises HumanlessError ``approval_denied`` (403), expired
+            (10 minutes) raises ``approval_expired`` (409).
         """
-        return self._wait_until(_WaitState(identity_id, channel, timeout, since), _accept_any)
+        return self._wait_until(_WaitState(identity_id, channel, timeout, since, on_approval_pending), _accept_any)
 
     def wait_for_code(
         self,
@@ -620,9 +662,10 @@ class Humanless:
         channel: WaitChannel = "any",
         timeout: Optional[float] = None,
         since: Optional[Since] = None,
+        on_approval_pending: Optional[OnApprovalPending] = None,
     ) -> Message:
         """Waits for a message that contains an OTP ``code``. Messages without a code are skipped."""
-        return self._wait_until(_WaitState(identity_id, channel, timeout, since), _has_code)
+        return self._wait_until(_WaitState(identity_id, channel, timeout, since, on_approval_pending), _has_code)
 
     def wait_for_link(
         self,
@@ -631,9 +674,10 @@ class Humanless:
         channel: WaitChannel = "any",
         timeout: Optional[float] = None,
         since: Optional[Since] = None,
+        on_approval_pending: Optional[OnApprovalPending] = None,
     ) -> Message:
         """Waits for a message that contains a magic-link ``url``. Messages without a link are skipped."""
-        return self._wait_until(_WaitState(identity_id, channel, timeout, since), _has_url)
+        return self._wait_until(_WaitState(identity_id, channel, timeout, since, on_approval_pending), _has_url)
 
     def _wait_until(self, st: _WaitState, accept: Callable[[Message], bool]) -> Message:
         while True:
@@ -644,6 +688,8 @@ class Humanless:
                 if e.status == 408:
                     continue  # round timed out; deadline check above
                 raise
+            if st.held(msg):
+                continue
             if accept(msg):
                 return msg
             st.seen_until = msg["received_at"]
@@ -717,9 +763,10 @@ class AsyncHumanless:
         *,
         domain: Optional[str] = None,
         ttl_seconds: Optional[int] = None,
+        require_approval: Optional[bool] = None,
     ) -> Identity:
         """``POST /v1/identities``. See :meth:`Humanless.create_identity`."""
-        body = _identity_body(channels, domain, ttl_seconds)
+        body = _identity_body(channels, domain, ttl_seconds, require_approval)
         return cast(Identity, await self._request("POST", "/v1/identities", body))
 
     async def get_identity(self, identity_id: str) -> Identity:
@@ -851,9 +898,10 @@ class AsyncHumanless:
         channel: WaitChannel = "any",
         timeout: Optional[float] = None,
         since: Optional[Since] = None,
+        on_approval_pending: Optional[OnApprovalPending] = None,
     ) -> Message:
         """See :meth:`Humanless.wait_for_message`."""
-        return await self._wait_until(_WaitState(identity_id, channel, timeout, since), _accept_any)
+        return await self._wait_until(_WaitState(identity_id, channel, timeout, since, on_approval_pending), _accept_any)
 
     async def wait_for_code(
         self,
@@ -862,8 +910,9 @@ class AsyncHumanless:
         channel: WaitChannel = "any",
         timeout: Optional[float] = None,
         since: Optional[Since] = None,
+        on_approval_pending: Optional[OnApprovalPending] = None,
     ) -> Message:
-        return await self._wait_until(_WaitState(identity_id, channel, timeout, since), _has_code)
+        return await self._wait_until(_WaitState(identity_id, channel, timeout, since, on_approval_pending), _has_code)
 
     async def wait_for_link(
         self,
@@ -872,8 +921,9 @@ class AsyncHumanless:
         channel: WaitChannel = "any",
         timeout: Optional[float] = None,
         since: Optional[Since] = None,
+        on_approval_pending: Optional[OnApprovalPending] = None,
     ) -> Message:
-        return await self._wait_until(_WaitState(identity_id, channel, timeout, since), _has_url)
+        return await self._wait_until(_WaitState(identity_id, channel, timeout, since, on_approval_pending), _has_url)
 
     async def _wait_until(self, st: _WaitState, accept: Callable[[Message], bool]) -> Message:
         while True:
@@ -884,6 +934,8 @@ class AsyncHumanless:
                 if e.status == 408:
                     continue
                 raise
+            if st.held(msg):
+                continue
             if accept(msg):
                 return msg
             st.seen_until = msg["received_at"]
