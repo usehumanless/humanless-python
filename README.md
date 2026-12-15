@@ -1,8 +1,8 @@
 # humanless
 
-**Humanless is a verification inbox API for E2E tests and AI agents: it gives each test a disposable email inbox (and TOTP secret) and returns the parsed OTP code or magic link the moment it arrives.**
+**Your agents get past 2FA on your accounts — any site.** Humanless gives each login your agent uses a code source it can read: an authenticator secret (TOTP), an email inbox, or SMS codes (dedicated receive-only US numbers, or forwarded from a number you own). One call returns the parsed code or magic link the moment it arrives. QA and E2E tests of your sign-up and login flows use the same calls.
 
-> Use Humanless only for apps you own or are authorized to test. Never use it to bypass verification on third-party services or to create accounts in bulk.
+> Use Humanless only for accounts you own or are authorized to use. Never use it on accounts that aren't yours, to get around a site's verification, or to create accounts in bulk.
 
 The official Python SDK. Python 3.9+, one dependency (`httpx`). Sync and async clients, plus pytest fixtures.
 
@@ -10,7 +10,7 @@ The official Python SDK. Python 3.9+, one dependency (`httpx`). Sync and async c
 pip install humanless            # or: pip install "humanless[pytest]"
 ```
 
-Get an API key at https://api.usehumanless.com/app (pay as you go from $10 of credits, or plans from $17/month; see [pricing](https://usehumanless.com/pricing.md)) and set `HUMANLESS_API_KEY`.
+Get an API key at https://app.usehumanless.com/?utm_source=pypi-humanless&utm_medium=readme (pay as you go from $10 of credits, or plans from $17/month; see [pricing](https://usehumanless.com/pricing.md)) and set `HUMANLESS_API_KEY`.
 
 ## Quickstart
 
@@ -100,7 +100,7 @@ async with AsyncHumanless() as hl:
 | `audit(*, identity_id=None, action=None, since=None, until=None, limit=None, cursor=None)` | `GET /v1/audit`: who read which code, when, over REST/MCP/dashboard. Codes and bodies are never logged. |
 | `identity(id).logins.save(origin, *, username=..., password=..., notes=...)` / `.generate_password(origin)` / `.get(origin)` / `.list()` / `.delete(origin)` | Saved logins: the username and password an identity uses on a site. `generate_password` stores a strong password and returns it once. `get` returns the password and needs the `secrets` permission. |
 | `identity(id).sessions.save(origin, context.storage_state())` / `.load(origin)` / `.save_context(origin, context)` / `.restore_context(origin, context)` | Saved browser sessions (Playwright storage state, at most 512 KB). `load` returns the state or `None`, for `browser.new_context(storage_state=...)`; `restore_context` loads it into an existing context. Reading needs the `secrets` permission. Saved logins and sessions end with their identity. |
-| `passkeys(identity_id).register(options, origin)` / `.assert_(options, origin, *, credential_id=None)` (alias `.sign_in`) / `.list()` / `.delete(passkey_id)` | Passkeys (WebAuthn) for your own apps, or apps you have permission to test: Humanless is the authenticator and keeps the private key. `options` is the dict the page passes to `navigator.credentials.create/get` (JSON form), `origin` the page origin; `["response"]` is what the page gets back. Also `register_passkey`, `assert_passkey`, `list_passkeys`, `delete_passkey`. |
+| `passkeys(identity_id).register(options, origin)` / `.assert_(options, origin, *, credential_id=None)` (alias `.sign_in`) / `.list()` / `.delete(passkey_id)` | Passkeys (WebAuthn) for accounts you own or are authorized to use: Humanless is the authenticator and keeps the private key. `options` is the dict the page passes to `navigator.credentials.create/get` (JSON form), `origin` the page origin; `["response"]` is what the page gets back. Also `register_passkey`, `assert_passkey`, `list_passkeys`, `delete_passkey`. |
 
 Responses are plain dicts, typed with `TypedDict` (`Identity`, `Message`, `TotpCode`).
 
@@ -129,7 +129,7 @@ async def humanless_hook(request: Request):
     return Response(status_code=200)
 ```
 
-Retries reuse the event `id`: use it to de-duplicate. Docs: https://usehumanless.com/docs/webhooks
+Retries reuse the event `id`: use it to de-duplicate. Docs: https://usehumanless.com/docs/webhooks?utm_source=pypi-humanless&utm_medium=readme
 
 ## Human approval
 
@@ -146,7 +146,7 @@ code = hl.wait_for_code(
 ```
 
 A denial raises `HumanlessError` with code `approval_denied`; a request nobody answers within 10 minutes raises
-`approval_expired`. Docs: https://usehumanless.com/docs/approvals
+`approval_expired`. Docs: https://usehumanless.com/docs/approvals?utm_source=pypi-humanless&utm_medium=readme
 
 ## MCP (for agents driving a browser)
 
@@ -158,6 +158,14 @@ claude mcp add --transport http humanless https://api.usehumanless.com/mcp --hea
 
 `npx humanless init` (from the npm package) writes the equivalent config for Cursor, VS Code, Codex and Windsurf.
 
-Email and TOTP work today; SMS comes later as an add-on.
+Email, TOTP and dedicated receive-only US SMS numbers ($5/number/30 days + $0.10/SMS PAYG, or Builder $49/month) are live today. You can also forward SMS from a number you own.
 
-Docs: https://usehumanless.com/docs · LLM-readable docs: https://usehumanless.com/llms.txt · License: MIT
+## How it compares
+
+Humanless focuses on the verification step: parsed OTP codes and magic links from one wait call, TOTP (including importing an existing authenticator), and dedicated US SMS numbers. It's free for 25 email/TOTP identities a month.
+
+- Need sending, email previews or deliverability? MailSlurp or Mailosaur fit better. See [Humanless vs MailSlurp](https://usehumanless.com/compare/mailslurp-alternative?utm_source=pypi-humanless&utm_medium=readme) and [Humanless vs Mailosaur](https://usehumanless.com/compare/mailosaur-alternative?utm_source=pypi-humanless&utm_medium=readme).
+- Only capturing your own app's mail locally? Mailpit is free.
+- All tools side by side: https://usehumanless.com/compare/email-testing-tools?utm_source=pypi-humanless&utm_medium=readme
+
+Docs: https://usehumanless.com/docs?utm_source=pypi-humanless&utm_medium=readme · LLM-readable docs: https://usehumanless.com/llms.txt · License: MIT

@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "humanless"
 dynamic = ["version"]
-description = "Verification inbox for E2E tests and AI agents testing apps you own: disposable email inboxes, TOTP codes and parsed OTPs/magic links over a push-based wait."
+description = "Your agents get past 2FA on your accounts, any site: authenticator (TOTP), email and dedicated US SMS codes (or forwarded SMS), parsed in one call. Also for E2E tests."
 readme = "README.md"
 requires-python = ">=3.9"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Ninety Nine Oranges", email = "hello@usehumanless.com" }]
-keywords = ["verification", "otp", "2fa", "totp", "magic-link", "email-testing", "e2e", "playwright", "pytest", "qa", "mcp", "ai-agent", "humanless"]
+keywords = ["2fa", "mfa", "otp", "totp", "ai-agent", "ai-agent-2fa", "browser-use", "playwright", "pytest-playwright", "selenium", "mcp", "sms-code", "sms-testing", "receive-sms", "email-verification", "email-testing", "temporary-email", "authenticator", "magic-link", "verification", "portal-automation", "e2e", "humanless"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Framework :: Pytest",
@@ -36,8 +36,8 @@ pytest = ["pytest>=7"]
 humanless = "humanless.pytest_plugin"
 
 [project.urls]
-Homepage = "https://usehumanless.com"
-Documentation = "https://usehumanless.com/docs"
+Homepage = "https://usehumanless.com/?utm_source=pypi-humanless&utm_medium=package"
+Documentation = "https://usehumanless.com/docs?utm_source=pypi-humanless&utm_medium=package"
 Source = "https://github.com/usehumanless/humanless-python"
 Issues = "https://github.com/usehumanless/humanless-python/issues"
 

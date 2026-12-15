@@ -498,7 +498,7 @@ class Humanless:
         """
         return cast(IdentityPage, self._request("GET", _list_path(status, limit, cursor)))
 
-    # ---- saved logins and browser sessions (for your own apps, or apps you have permission to test)
+    # ---- saved logins and browser sessions (for accounts you own or are authorized to use)
 
     def identity(self, identity_id: str) -> "IdentityHandle":
         """Saved logins and sessions of one identity: ``hl.identity(id).logins.save(...)`` / ``.sessions.load(...)``."""
@@ -560,7 +560,7 @@ class Humanless:
     def register_passkey(self, identity_id: str, options: Dict[str, Any], origin: str) -> RegisteredPasskey:
         """``POST /v1/identities/:id/passkeys/register``: ``navigator.credentials.create()`` on behalf of the page.
 
-        For your own apps, or apps you have permission to test.
+        For accounts you own or are authorized to use.
 
         :param options: What the page passed as ``publicKey`` (PublicKeyCredentialCreationOptionsJSON: base64url strings).
         :param origin: The page's origin (or URL), e.g. ``https://app.example.com``; it must match the site's RP ID.

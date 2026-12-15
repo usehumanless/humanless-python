@@ -8,7 +8,7 @@ Fixtures:
 - ``humanless_identity_options``: override in a conftest to change what ``humanless_identity`` creates
   (default ``{"channels": ["email"]}``).
 
-Use only for apps you own or are authorized to test.
+Use only for test accounts you own or are authorized to use.
 """
 
 from __future__ import annotations

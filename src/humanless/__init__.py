@@ -1,4 +1,4 @@
-"""Humanless: a verification inbox API for E2E tests and AI agents testing apps you own.
+"""Humanless: 2FA and verification codes for AI agents and E2E tests, on accounts you own.
 
     from humanless import Humanless, now_ms
 
@@ -8,7 +8,7 @@
         # ...make your app send a code to idn["email"]...
         code = hl.wait_for_code(idn["identity_id"], since=since)["code"]
 
-Use Humanless only for apps you own or are authorized to test.
+Use Humanless only for accounts you own or are authorized to use.
 """
 
 from ._client import (
